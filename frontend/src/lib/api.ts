@@ -1,7 +1,7 @@
 // Typed client for the local Aureon API. All amounts are integer paise;
 // units and prices are decimal strings.
 
-export type TxnKind = "expense" | "income" | "transfer";
+export type TxnKind = "expense" | "income" | "transfer" | "refund";
 export type AccountType = "bank" | "credit_card" | "cash" | "wallet" | "investment" | "loan" | "other";
 
 export interface Account {

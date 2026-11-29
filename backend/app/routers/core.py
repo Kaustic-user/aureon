@@ -282,13 +282,16 @@ def _validate_txn(session: Session, body: TransactionIn, existing: Transaction |
         raise HTTPException(422, "Only transfers have a destination account")
     if body.category_id is not None:
         cat = _get(session, Category, body.category_id, "category")
-        if cat.kind != body.kind:
+        expected_kind = "expense" if body.kind in ("expense", "refund") else body.kind
+        if cat.kind != expected_kind:
             raise HTTPException(422, f"Category '{cat.name}' is for {cat.kind}, not {body.kind}")
 
     if body.friend_id is None:
         if body.account_id is None:
             raise HTTPException(422, "Pick the account the money came from or went to")
     else:
+        if body.kind == "refund":
+            raise HTTPException(422, "Refunds are credited to an account, not a friend")
         if body.account_id is not None:
             raise HTTPException(422, "When a friend paid, no money moves in your accounts: leave the account empty")
         if body.splits:
@@ -390,7 +393,10 @@ def list_transactions(
         .offset(offset)
     ).all()
     return TransactionPage(
-        items=items, total=total, sum_income=sums.get("income", 0) or 0, sum_expense=sums.get("expense", 0) or 0
+        items=items,
+        total=total,
+        sum_income=sums.get("income", 0) or 0,
+        sum_expense=(sums.get("expense", 0) or 0) - (sums.get("refund", 0) or 0),
     )
 
 

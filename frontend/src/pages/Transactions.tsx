@@ -100,7 +100,7 @@ export default function Transactions() {
       let g = out[out.length - 1];
       if (!g || g.date !== t.date) out.push((g = { date: t.date, items: [], net: 0 }));
       g.items.push(t);
-      g.net += t.kind === "income" ? t.own_amount : t.kind === "expense" ? -t.own_amount : 0;
+      g.net += t.kind === "income" || t.kind === "refund" ? t.own_amount : t.kind === "expense" ? -t.own_amount : 0;
     }
     return out;
   }, [data]);
@@ -143,6 +143,7 @@ export default function Transactions() {
           <option value="">All types</option>
           <option value="expense">Expenses</option>
           <option value="income">Income</option>
+          <option value="refund">Refunds</option>
           <option value="transfer">Transfers</option>
         </Select>
         <Select value={accountId} onChange={(e) => setParam("account_id", e.target.value)} className="w-auto">
@@ -249,7 +250,7 @@ export default function Transactions() {
                           <span className="shrink-0 text-right">
                             <Amount
                               value={t.own_amount}
-                              kind={t.kind === "transfer" ? undefined : t.kind}
+                              kind={t.kind === "transfer" ? undefined : t.kind === "refund" ? "income" : t.kind}
                               sign={t.kind !== "transfer"}
                               exact={t.own_amount % 100 !== 0}
                               className={cn("block text-sm", t.kind === "transfer" && "text-muted")}
@@ -289,6 +290,7 @@ function subtitle(t: Txn, category: string | undefined, acc: (id: number | null)
     return `${acc(t.account_id)} → ${acc(t.to_account_id)}`;
   }
   const cat = category ?? "Uncategorised";
+  if (t.kind === "refund") return `${cat} · refund to ${acc(t.account_id)}`;
   if (f) return t.kind === "expense" ? `${cat} · paid by ${f}` : `${cat} · ${f} let it go`;
   const split = t.splits.length ? ` · split with ${t.splits.map((s) => friend(s.friend_id)).join(", ")}` : "";
   return `${cat} · ${acc(t.account_id)}${split}`;

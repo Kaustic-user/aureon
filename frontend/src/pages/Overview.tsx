@@ -1,4 +1,5 @@
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, CalendarClock, Landmark, PiggyBank, Repeat } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router";
 import { MonthPicker } from "../components/Calendar";
 import { CatBadge } from "../components/CatBadge";
@@ -56,6 +57,7 @@ export default function Overview() {
 }
 
 function Blocks({ d }: { d: Dashboard }) {
+  const [showAllCats, setShowAllCats] = useState(false);
   const prevLabel = monthLabel(shiftMonth(d.month, -1), "short");
   const split = d.income.split.map((s) => `${s.name} ${money(s.amount)}`).join(" · ");
   const pf = d.portfolio.totals;
@@ -166,7 +168,7 @@ function Blocks({ d }: { d: Dashboard }) {
           <CardHeader title="Spend by category" right={<span className="maskable font-mono">{money(spendTotal)} total</span>} />
           {d.spend_by_category.length ? (
             <div className="space-y-3.5">
-              {d.spend_by_category.slice(0, 8).map((c) => (
+              {(showAllCats ? d.spend_by_category : d.spend_by_category.slice(0, 8)).map((c) => (
                 <Link key={c.name} to={`/transactions?month=${d.month}${c.category_id ? `&category_id=${c.category_id}` : ""}`} className="group block">
                   <div className="mb-1.5 flex items-center justify-between text-sm">
                     <span className="flex items-center gap-2 group-hover:text-zinc-50">
@@ -183,6 +185,15 @@ function Blocks({ d }: { d: Dashboard }) {
                   </div>
                 </Link>
               ))}
+              {d.spend_by_category.length > 8 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllCats((v) => !v)}
+                  className="w-full pt-1 text-center text-xs font-medium text-muted transition hover:text-zinc-100"
+                >
+                  {showAllCats ? "Show top 8" : `Show all (${d.spend_by_category.length})`}
+                </button>
+              )}
             </div>
           ) : (
             <Empty title="No spending this month" />
@@ -244,7 +255,7 @@ function Blocks({ d }: { d: Dashboard }) {
                       </td>
                       <td className="py-2 text-muted">{t.category ?? "—"}</td>
                       <td className="px-4 py-2 text-right">
-                        <Amount value={t.amount} kind={t.kind === "income" ? "income" : "expense"} sign />
+                        <Amount value={t.amount} kind={t.kind === "income" || t.kind === "refund" ? "income" : "expense"} sign />
                       </td>
                     </tr>
                   ))}

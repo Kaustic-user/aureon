@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from . import finance
@@ -82,6 +82,7 @@ DEFAULT_INCOME_CATEGORIES: list[tuple[str, str]] = [
     ("Interest", "#a3e635"),
     ("Dividends", "#86efac"),
     ("Refunds", "#67e8f9"),
+    ("Cashback", "#34d399"),
     ("Gifts received", "#fde047"),
     ("Other income", "#a1a1aa"),
 ]
@@ -119,7 +120,7 @@ def account_balances(session: Session, as_of: date | None = None) -> dict[int, i
     for account_id, kind, total in session.execute(q):
         if account_id is None:  # a friend paid, or a friend paid you back: no account left money
             continue
-        bal[account_id] = bal.get(account_id, 0) + (total if kind == "income" else -total)
+        bal[account_id] = bal.get(account_id, 0) + (total if kind in ("income", "refund") else -total)
 
     q = (
         select(Transaction.to_account_id, func.sum(Transaction.amount))
@@ -416,6 +417,11 @@ def portfolio_history(session: Session, today: date | None = None) -> list[dict]
 # --------------------------------------------------------------- months
 
 
+def _signed_expense():
+    """Refunds offset spending in their expense category rather than counting as income."""
+    return case((Transaction.kind == "refund", -Transaction.own_amount), else_=Transaction.own_amount)
+
+
 def daily_spend(session: Session, month: str, today: date | None = None) -> list[dict]:
     """Cumulative spend by day-of-month for `month` and the month before it.
 
@@ -427,8 +433,8 @@ def daily_spend(session: Session, month: str, today: date | None = None) -> list
     def cumulative(m: str) -> dict[int, int]:
         ms, me = finance.month_bounds(m)
         rows = session.execute(
-            select(Transaction.date, func.sum(Transaction.own_amount))
-            .where(Transaction.kind == "expense", Transaction.date >= ms, Transaction.date <= me)
+            select(Transaction.date, func.sum(_signed_expense()))
+            .where(Transaction.kind.in_(("expense", "refund")), Transaction.date >= ms, Transaction.date <= me)
             .group_by(Transaction.date)
         ).all()
         per_day = {d.day: total for d, total in rows}
@@ -457,15 +463,15 @@ def _month_sums(session: Session, start: date, end: date) -> tuple[int, int]:
         .group_by(Transaction.kind)
     )
     sums = dict(session.execute(q).all())
-    return sums.get("income", 0) or 0, sums.get("expense", 0) or 0
+    return sums.get("income", 0) or 0, (sums.get("expense", 0) or 0) - (sums.get("refund", 0) or 0)
 
 
 def spend_by_top_category(session: Session, start: date, end: date) -> dict[int | None, int]:
     rollup = category_rollup_map(session)
     out: dict[int | None, int] = defaultdict(int)
     q = (
-        select(Transaction.category_id, func.sum(Transaction.own_amount))
-        .where(Transaction.kind == "expense", Transaction.date >= start, Transaction.date <= end)
+        select(Transaction.category_id, func.sum(_signed_expense()))
+        .where(Transaction.kind.in_(("expense", "refund")), Transaction.date >= start, Transaction.date <= end)
         .group_by(Transaction.category_id)
     )
     for cid, total in session.execute(q):
@@ -491,8 +497,8 @@ def budget_month(session: Session, month: str, today: date | None = None) -> Bud
         if cat and cat.parent_id is not None:
             ids = descendant_ids(session, cid)
             sub_spent[cid] = session.scalar(
-                select(func.coalesce(func.sum(Transaction.own_amount), 0)).where(
-                    Transaction.kind == "expense",
+                select(func.coalesce(func.sum(_signed_expense()), 0)).where(
+                    Transaction.kind.in_(("expense", "refund")),
                     Transaction.category_id.in_(ids),
                     Transaction.date >= start,
                     Transaction.date <= end,

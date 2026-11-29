@@ -137,6 +137,7 @@ function AccountDialog({ account, onClose }: { account: Account | "new" | null; 
   const a = account && account !== "new" ? account : null;
   const [name, setName] = useState("");
   const [type, setType] = useState<AccountType>("bank");
+  const [balMode, setBalMode] = useState<"opening" | "current">("opening");
   const [opening, setOpening] = useState("");
   const [negative, setNegative] = useState(false);
   const [key, setKey] = useState<unknown>(null);
@@ -144,6 +145,7 @@ function AccountDialog({ account, onClose }: { account: Account | "new" | null; 
     setKey(account);
     setName(a?.name ?? "");
     setType((a?.type as AccountType) ?? "bank");
+    setBalMode("opening");
     setOpening(a ? rupeesInput(Math.abs(a.opening_balance)) : "");
     setNegative(a ? a.opening_balance < 0 : false);
   }
@@ -162,12 +164,30 @@ function AccountDialog({ account, onClose }: { account: Account | "new" | null; 
     },
   });
   const debtLike = type === "credit_card" || type === "loan";
+  const netTxns = a ? a.balance - a.opening_balance : 0;
+
+  // Compute signed paise from the active input, plus the resulting opening & current balances.
+  const rawPaise = opening.trim() === "" ? 0 : toPaise(opening);
+  const signedInput = rawPaise == null ? null : (negative ? -rawPaise : rawPaise);
+  const previewOpening = signedInput == null ? null : (balMode === "current" ? signedInput - netTxns : signedInput);
+  const previewCurrent = previewOpening == null ? null : previewOpening + netTxns;
+
+  function switchBalMode(next: "opening" | "current") {
+    if (next === balMode || previewOpening == null || previewCurrent == null) {
+      setBalMode(next);
+      return;
+    }
+    const target = next === "current" ? previewCurrent : previewOpening;
+    setBalMode(next);
+    setOpening(rupeesInput(Math.abs(target)));
+    setNegative(target < 0);
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    const p = opening.trim() === "" ? 0 : toPaise(opening);
-    if (p == null) return;
-    save.mutate({ name, type, opening_balance: negative || (debtLike && isNew && p > 0) ? -p : p, archived: a?.archived ?? false });
+    if (rawPaise == null || previewOpening == null) return;
+    const finalOpening = isNew && debtLike && rawPaise > 0 ? -rawPaise : previewOpening;
+    save.mutate({ name, type, opening_balance: finalOpening, archived: a?.archived ?? false });
   }
 
   return (
@@ -201,14 +221,42 @@ function AccountDialog({ account, onClose }: { account: Account | "new" | null; 
           </Select>
         </Field>
         <Field
-          label={debtLike ? "Amount owed at start (₹)" : "Opening balance (₹)"}
-          hint={debtLike && isNew ? "Entered as money owed — the balance will show as negative." : "The balance before the first transaction you record here."}
+          label={
+            !isNew
+              ? (balMode === "current" ? "Current balance (₹)" : (debtLike ? "Amount owed at start (₹)" : "Opening balance (₹)"))
+              : (debtLike ? "Amount owed at start (₹)" : "Opening balance (₹)")
+          }
+          hint={
+            !isNew ? (
+              balMode === "current"
+                ? (previewOpening != null
+                    ? <>Opening balance will be set to <span className="font-mono text-muted">{money(previewOpening, { exact: true })}</span> (keeping all transactions).</>
+                    : "Enter your actual current balance to back-calculate the opening balance.")
+                : (previewCurrent != null
+                    ? <>Current balance will be <span className="font-mono text-muted">{money(previewCurrent, { exact: true })}</span>.</>
+                    : "The balance before the first transaction you record here.")
+            ) : (
+              debtLike ? "Entered as money owed — the balance will show as negative." : "The balance before the first transaction you record here."
+            )
+          }
         >
-          <div className="flex gap-2">
-            <Input value={opening} onChange={(e) => setOpening(e.target.value)} inputMode="decimal" placeholder="0" className="font-mono tabular-nums" />
+          <div className="space-y-2">
             {!isNew && (
-              <Segmented value={negative ? "neg" : "pos"} onChange={(v) => setNegative(v === "neg")} options={[{ value: "pos", label: "+" }, { value: "neg", label: "−" }]} />
+              <Segmented
+                value={balMode}
+                onChange={switchBalMode}
+                options={[
+                  { value: "opening", label: "Opening balance" },
+                  { value: "current", label: "Current balance" },
+                ]}
+              />
             )}
+            <div className="flex gap-2">
+              <Input value={opening} onChange={(e) => setOpening(e.target.value)} inputMode="decimal" placeholder="0" className="font-mono tabular-nums" />
+              {!isNew && (
+                <Segmented value={negative ? "neg" : "pos"} onChange={(v) => setNegative(v === "neg")} options={[{ value: "pos", label: "+" }, { value: "neg", label: "−" }]} />
+              )}
+            </div>
           </div>
         </Field>
         <ErrorNote error={save.error ?? del.error} />

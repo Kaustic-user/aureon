@@ -52,6 +52,7 @@ class TxnKind(StrEnum):
     expense = "expense"
     income = "income"
     transfer = "transfer"
+    refund = "refund"
 
 
 class InstrumentKind(StrEnum):

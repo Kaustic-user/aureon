@@ -94,8 +94,9 @@ export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnD
   function changeKind(k: TxnKind) {
     setKind(k);
     const c = cats.find((x) => String(x.id) === categoryId);
-    if (k === "transfer" || (c && c.kind !== k)) setCategoryId("");
-    if (k === "income") setWithFriend(false); // "friend let it go" is reached from the Friends page
+    const expectedCatKind = k === "refund" ? "expense" : k;
+    if (k === "transfer" || (c && c.kind !== expectedCatKind)) setCategoryId("");
+    if (k === "income" || k === "refund") setWithFriend(false); // "friend let it go" is reached from the Friends page
   }
 
   const total = toPaise(amount) ?? 0;
@@ -155,11 +156,13 @@ export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnD
     ? "Edit transaction"
     : kind === "income"
       ? "Add income"
-      : kind === "transfer"
-        ? withFriend
-          ? "Settle up"
-          : "Add transfer"
-        : "Add expense";
+      : kind === "refund"
+        ? "Add refund"
+        : kind === "transfer"
+          ? withFriend
+            ? "Settle up"
+            : "Add transfer"
+          : "Add expense";
   const friendName = friendId ? nameOf(friendId) : "the friend";
 
   const accountSelect = (
@@ -207,6 +210,7 @@ export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnD
           options={[
             { value: "expense", label: "Expense" },
             { value: "income", label: "Income" },
+            { value: "refund", label: "Refund" },
             { value: "transfer", label: "Transfer" },
           ]}
         />
@@ -295,10 +299,10 @@ export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnD
                   <FriendSelect value={friendId} onChange={setFriendId} friends={liveFriends} />
                 </Field>
               ) : (
-                <Field label="Account">{accountSelect}</Field>
+                <Field label={kind === "refund" ? "Credited to" : "Account"}>{accountSelect}</Field>
               )}
               <Field label="Category">
-                <CategorySelect value={categoryId} onChange={setCategoryId} cats={cats} kind={kind} placeholder="Uncategorised" />
+                <CategorySelect value={categoryId} onChange={setCategoryId} cats={cats} kind={kind === "refund" ? "expense" : kind} placeholder="Uncategorised" />
               </Field>
             </div>
             {withFriend && (
