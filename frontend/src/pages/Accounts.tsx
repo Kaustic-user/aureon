@@ -4,6 +4,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { DateField } from "../components/Calendar";
 import { CategorySelect } from "../components/CategorySelect";
 import { Amount, Button, Card, CardHeader, Dialog, Empty, ErrorNote, Field, Input, PageHeader, Segmented, Select, Skeleton } from "../components/ui";
+import { useActions } from "../lib/actions";
 import { api, type Account, type AccountType, type Recurring } from "../lib/api";
 import { money, rupeesInput, shortDate, todayISO, toPaise } from "../lib/format";
 import { useAccounts, useCategories, useInvalidateAll, useRecurring } from "../lib/queries";
@@ -22,6 +23,7 @@ const typeInfo = (t: string) => TYPES.find((x) => x.value === t) ?? TYPES[TYPES.
 
 export default function Accounts() {
   const { data: accounts, error, isLoading } = useAccounts();
+  const { openTxn } = useActions();
   const [editing, setEditing] = useState<Account | "new" | null>(null);
   const invalidate = useInvalidateAll();
   const update = useMutation({
@@ -71,9 +73,30 @@ export default function Accounts() {
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {live.map((a) => (
-            <AccountCard key={a.id} a={a} onEdit={() => setEditing(a)} onArchive={() => update.mutate(a)} />
-          ))}
+          {live.map((a) => {
+            const debtAccount = a.type === "credit_card" || a.type === "loan";
+            const defaultBank = live.find((x) => x.id !== a.id && x.type === "bank") ?? live.find((x) => x.id !== a.id && x.type !== "credit_card" && x.type !== "loan");
+            return (
+              <AccountCard
+                key={a.id}
+                a={a}
+                onEdit={() => setEditing(a)}
+                onArchive={() => update.mutate(a)}
+                onPayBill={
+                  debtAccount && a.balance < 0
+                    ? () =>
+                        openTxn({
+                          kind: "transfer",
+                          account_id: defaultBank?.id,
+                          to_account_id: a.id,
+                          amount: -a.balance,
+                          merchant: `${a.name} bill`,
+                        })
+                    : undefined
+                }
+              />
+            );
+          })}
         </div>
       )}
 
@@ -102,7 +125,7 @@ export default function Accounts() {
   );
 }
 
-function AccountCard({ a, onEdit, onArchive }: { a: Account; onEdit: () => void; onArchive: () => void }) {
+function AccountCard({ a, onEdit, onArchive, onPayBill }: { a: Account; onEdit: () => void; onArchive: () => void; onPayBill?: () => void }) {
   const t = typeInfo(a.type);
   return (
     <Card className="group transition hover:border-zinc-700 hover:bg-hover">
@@ -124,8 +147,15 @@ function AccountCard({ a, onEdit, onArchive }: { a: Account; onEdit: () => void;
         </div>
       </div>
       <Amount value={a.balance} className={cn("mt-4 block text-2xl font-bold", a.balance < 0 && "text-expense")} />
-      <div className="mt-1 text-xs text-faint">
-        Opening <span className="maskable font-mono">{money(a.opening_balance)}</span>
+      <div className="mt-1 flex items-center justify-between gap-2 text-xs text-faint">
+        <span>
+          Opening <span className="maskable font-mono">{money(a.opening_balance)}</span>
+        </span>
+        {onPayBill && (
+          <Button size="sm" variant="secondary" className="h-7 px-2.5 text-xs" onClick={onPayBill}>
+            Pay bill
+          </Button>
+        )}
       </div>
     </Card>
   );
@@ -313,9 +343,11 @@ function RecurringBlock() {
                     <div className="text-xs capitalize text-faint">{r.frequency}</div>
                   </td>
                   <td className={cn("py-2 text-xs", r.next_date <= today ? "text-warn" : "text-muted")}>{shortDate(r.next_date)}</td>
-                  <td className="hidden py-2 text-xs text-muted sm:table-cell">{accName.get(r.account_id)}</td>
+                  <td className="hidden py-2 text-xs text-muted sm:table-cell">
+                    {r.kind === "transfer" && r.to_account_id ? `${accName.get(r.account_id)} → ${accName.get(r.to_account_id)}` : accName.get(r.account_id)}
+                  </td>
                   <td className="py-2 text-right">
-                    <Amount value={r.amount} kind={r.kind === "income" ? "income" : undefined} />
+                    <Amount value={r.amount} kind={r.kind === "income" ? "income" : undefined} className={r.kind === "transfer" ? "text-muted" : undefined} />
                   </td>
                   <td className="px-4 py-2 text-right">
                     {r.active && (
@@ -345,15 +377,16 @@ function RecurringDialog({ rule, onClose }: { rule: Recurring | "new" | null; on
   const { data: cats = [] } = useCategories();
   const invalidate = useInvalidateAll();
   const r = rule && rule !== "new" ? rule : null;
-  const [form, setForm] = useState({ name: "", kind: "expense" as "expense" | "income", amount: "", account_id: "", category_id: "", frequency: "monthly", next_date: todayISO(), active: true });
+  const [form, setForm] = useState({ name: "", kind: "expense" as "expense" | "income" | "transfer", amount: "", account_id: "", to_account_id: "", category_id: "", frequency: "monthly", next_date: todayISO(), active: true });
   const [key, setKey] = useState<unknown>(null);
   if (rule !== key) {
     setKey(rule);
     setForm({
       name: r?.name ?? "",
-      kind: r?.kind === "income" ? "income" : "expense",
+      kind: r?.kind === "income" || r?.kind === "transfer" ? r.kind : "expense",
       amount: r ? rupeesInput(r.amount) : "",
       account_id: String(r?.account_id ?? accounts.find((a) => !a.archived)?.id ?? ""),
+      to_account_id: r?.to_account_id ? String(r.to_account_id) : "",
       category_id: r?.category_id ? String(r.category_id) : "",
       frequency: r?.frequency ?? "monthly",
       next_date: r?.next_date ?? todayISO(),
@@ -385,7 +418,8 @@ function RecurringDialog({ rule, onClose }: { rule: Recurring | "new" | null; on
       kind: form.kind,
       amount,
       account_id: Number(form.account_id),
-      category_id: form.category_id ? Number(form.category_id) : null,
+      to_account_id: form.kind === "transfer" && form.to_account_id ? Number(form.to_account_id) : null,
+      category_id: form.kind !== "transfer" && form.category_id ? Number(form.category_id) : null,
       frequency: form.frequency,
       next_date: form.next_date,
       active: form.active,
@@ -410,28 +444,56 @@ function RecurringDialog({ rule, onClose }: { rule: Recurring | "new" | null; on
       }
     >
       <form id="rec-form" onSubmit={submit} className="space-y-4">
-        <Segmented value={form.kind} onChange={(v) => setForm((f) => ({ ...f, kind: v, category_id: "" }))} options={[{ value: "expense", label: "Expense" }, { value: "income", label: "Income" }]} />
+        <Segmented
+          value={form.kind}
+          onChange={(v) =>
+            setForm((f) => ({
+              ...f,
+              kind: v,
+              category_id: v === "transfer" ? "" : f.category_id,
+              to_account_id: v === "transfer" ? f.to_account_id : "",
+            }))
+          }
+          options={[
+            { value: "expense", label: "Expense" },
+            { value: "income", label: "Income" },
+            { value: "transfer", label: "Transfer" },
+          ]}
+        />
         <div className="grid grid-cols-2 gap-3">
           <Field label="Name">
-            <Input value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. Rent" required />
+            <Input value={form.name} onChange={(e) => set("name", e.target.value)} placeholder={form.kind === "transfer" ? "e.g. Loan EMI" : "e.g. Rent"} required />
           </Field>
           <Field label="Amount (₹)">
             <Input value={form.amount} onChange={(e) => set("amount", e.target.value)} inputMode="decimal" className="font-mono" required />
           </Field>
-          <Field label="Account">
+          <Field label={form.kind === "transfer" ? "From account" : "Account"}>
             <Select value={form.account_id} onChange={(e) => set("account_id", e.target.value)}>
               {accounts.filter((a) => !a.archived).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </Select>
           </Field>
-          <Field label="Category">
-            <CategorySelect
-              value={form.category_id}
-              onChange={(id) => set("category_id", id)}
-              cats={cats}
-              kind={form.kind}
-              placeholder="Uncategorised"
-            />
-          </Field>
+          {form.kind === "transfer" ? (
+            <Field label="To account">
+              <Select value={form.to_account_id} onChange={(e) => set("to_account_id", e.target.value)}>
+                <option value="">Select…</option>
+                {accounts
+                  .filter((a) => !a.archived && String(a.id) !== form.account_id)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>{a.name}</option>
+                  ))}
+              </Select>
+            </Field>
+          ) : (
+            <Field label="Category">
+              <CategorySelect
+                value={form.category_id}
+                onChange={(id) => set("category_id", id)}
+                cats={cats}
+                kind={form.kind}
+                placeholder="Uncategorised"
+              />
+            </Field>
+          )}
           <Field label="Repeats">
             <Select value={form.frequency} onChange={(e) => set("frequency", e.target.value)}>
               <option value="weekly">Weekly</option>

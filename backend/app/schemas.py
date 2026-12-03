@@ -170,6 +170,7 @@ class RecurringIn(BaseModel):
     kind: Annotated[TxnKind, Field()]
     amount: Paise
     account_id: int
+    to_account_id: int | None = None
     category_id: int | None = None
     frequency: Frequency
     next_date: date
@@ -182,6 +183,7 @@ class RecurringOut(ORM):
     kind: str
     amount: int
     account_id: int
+    to_account_id: int | None
     category_id: int | None
     frequency: str
     next_date: date

@@ -192,9 +192,10 @@ class RecurringRule(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(80))
-    kind: Mapped[str] = mapped_column(String(10))  # expense | income
+    kind: Mapped[str] = mapped_column(String(10))  # expense | income | transfer
     amount: Mapped[int] = mapped_column(Integer)
     account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    to_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
     category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), nullable=True)
     frequency: Mapped[str] = mapped_column(String(10))
     next_date: Mapped[date] = mapped_column(Date)

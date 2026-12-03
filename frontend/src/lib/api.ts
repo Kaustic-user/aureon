@@ -115,6 +115,7 @@ export interface Recurring {
   kind: TxnKind;
   amount: number;
   account_id: number;
+  to_account_id: number | null;
   category_id: number | null;
   frequency: "weekly" | "monthly" | "yearly";
   next_date: string;

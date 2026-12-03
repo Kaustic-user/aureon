@@ -483,9 +483,20 @@ def copy_budgets(from_month: str, to_month: str, session: Session = DB):
 
 
 def _validate_rule(session: Session, body: RecurringIn) -> None:
-    if body.kind == "transfer":
-        raise HTTPException(422, "Recurring transfers are not supported yet")
+    if body.kind not in ("expense", "income", "transfer"):
+        raise HTTPException(422, f"Recurring rules cannot be of type '{body.kind}'")
     _get(session, Account, body.account_id, "account")
+    if body.kind == "transfer":
+        if body.to_account_id is None:
+            raise HTTPException(422, "Recurring transfer needs a destination account")
+        if body.to_account_id == body.account_id:
+            raise HTTPException(422, "Transfer needs two different accounts")
+        _get(session, Account, body.to_account_id, "destination account")
+        if body.category_id is not None:
+            raise HTTPException(422, "Transfers do not have a category")
+        return
+    if body.to_account_id is not None:
+        raise HTTPException(422, "Only transfers have a destination account")
     if body.category_id is not None:
         cat = _get(session, Category, body.category_id, "category")
         if cat.kind != body.kind:
@@ -532,6 +543,7 @@ def post_recurring(rule_id: int, session: Session = DB):
         kind=rule.kind,
         amount=rule.amount,
         account_id=rule.account_id,
+        to_account_id=rule.to_account_id,
         category_id=rule.category_id,
         merchant=rule.name,
         source="recurring",

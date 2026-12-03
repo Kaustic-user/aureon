@@ -1,4 +1,4 @@
-import { Trash2 } from "lucide-react";
+import { AlertTriangle, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import type { Txn, TxnIn, TxnKind } from "../lib/api";
 import { money, rupeesInput, todayISO, toPaise } from "../lib/format";
@@ -175,6 +175,23 @@ export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnD
     </Select>
   );
 
+  const selectedAccount = liveAccounts.find((a) => String(a.id) === accountId);
+  const selectedToAccount = liveAccounts.find((a) => String(a.id) === toAccountId);
+  const selectedCat = cats.find((c) => String(c.id) === categoryId);
+  const isDebtAccount = selectedAccount?.type === "credit_card" || selectedAccount?.type === "loan";
+  const incomeToDebtWarning = kind === "income" && !withFriend && isDebtAccount && selectedCat?.name !== "Cashback";
+  const transferToDebt = kind === "transfer" && !withFriend && (selectedToAccount?.type === "credit_card" || selectedToAccount?.type === "loan");
+
+  function switchIncomeToCardTransfer() {
+    if (!selectedAccount) return;
+    const bank = liveAccounts.find((a) => a.id !== selectedAccount.id && a.type === "bank") ?? liveAccounts.find((a) => a.id !== selectedAccount.id);
+    setKind("transfer");
+    setCategoryId("");
+    setWithFriend(false);
+    setToAccountId(String(selectedAccount.id));
+    if (bank) setAccountId(String(bank.id));
+  }
+
   return (
     <Dialog
       open={open}
@@ -276,21 +293,28 @@ export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnD
             </Hint>
           </>
         ) : kind === "transfer" ? (
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="From account">{accountSelect}</Field>
-            <Field label="To account">
-              <Select value={toAccountId} onChange={(e) => setToAccountId(e.target.value)}>
-                <option value="">Select…</option>
-                {liveAccounts
-                  .filter((a) => String(a.id) !== accountId)
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-              </Select>
-            </Field>
-          </div>
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="From account">{accountSelect}</Field>
+              <Field label="To account">
+                <Select value={toAccountId} onChange={(e) => setToAccountId(e.target.value)}>
+                  <option value="">Select…</option>
+                  {liveAccounts
+                    .filter((a) => String(a.id) !== accountId)
+                    .map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                </Select>
+              </Field>
+            </div>
+            {transferToDebt && (
+              <Hint>
+                Pays down {selectedToAccount?.name} from {selectedAccount?.name ?? "your account"} without counting as income or spending.
+              </Hint>
+            )}
+          </>
         ) : (
           <>
             <div className="grid grid-cols-2 gap-3">
@@ -305,6 +329,17 @@ export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnD
                 <CategorySelect value={categoryId} onChange={setCategoryId} cats={cats} kind={kind === "refund" ? "expense" : kind} placeholder="Uncategorised" />
               </Field>
             </div>
+            {incomeToDebtWarning && (
+              <div className="flex items-start gap-2.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <div className="flex-1 leading-relaxed">
+                  Paying a {selectedAccount?.type === "credit_card" ? "credit card" : "loan"} bill? Use <span className="font-medium">Transfer</span> instead of Income so it doesn't count as earnings.{" "}
+                  <button type="button" onClick={switchIncomeToCardTransfer} className="font-medium text-amber-300 underline hover:text-amber-100">
+                    Switch to Transfer
+                  </button>
+                </div>
+              </div>
+            )}
             {withFriend && (
               <Hint>
                 {kind === "income"

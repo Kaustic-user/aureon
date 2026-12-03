@@ -3,13 +3,14 @@ import { Archive, ArchiveRestore, Loader2, Plus, RefreshCw, Search, Tag, Trash2,
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { CHART, Legend, PortfolioChart } from "../components/charts";
 import { DateField } from "../components/Calendar";
+import { PeriodPicker, type Period } from "../components/PeriodPicker";
 import { Amount, Button, Card, CardHeader, Dialog, Empty, ErrorNote, Field, Input, PageHeader, Segmented, Select, Skeleton } from "../components/ui";
 import { api, type AmfiScheme, type Holding, type Instrument, type InstrumentKind, type InvTxn } from "../lib/api";
-import { money, parseISO, pct, rupeesInput, shortDate, todayISO, toPaise } from "../lib/format";
-import { useAccounts, useInvalidateAll, usePortfolio, usePortfolioHistory } from "../lib/queries";
+import { currentMonth, money, parseISO, pct, rupeesInput, shortDate, todayISO, toPaise } from "../lib/format";
+import { useAccounts, useInvalidateAll, useInvestmentTxns, usePortfolio, usePortfolioHistory } from "../lib/queries";
 import { cn } from "../lib/utils";
 
-type Tab = "all" | InstrumentKind;
+type Tab = "all" | InstrumentKind | "activity";
 
 /** Format a decimal string for display without float noise. */
 function dec(s: string | null, max = 4): string {
@@ -37,7 +38,7 @@ export default function Investments() {
   const archivedHoldings = useMemo(() => {
     return (data?.holdings ?? []).filter((h) => h.instrument.archived && (tab === "all" || h.instrument.kind === tab));
   }, [data, tab]);
-  const totals = tab === "all" ? data?.totals : data?.by_kind[tab];
+  const totals = tab === "all" || tab === "activity" ? data?.totals : data?.by_kind[tab];
   const current = holdings.filter((h) => Number(h.units) > 0);
   const closed = holdings.filter((h) => Number(h.units) === 0);
 
@@ -108,6 +109,7 @@ export default function Investments() {
               { value: "all", label: "All" },
               { value: "mutual_fund", label: "Mutual funds" },
               { value: "stock", label: "Stocks" },
+              { value: "activity", label: "Activity" },
             ]}
           />
           {totals && totals.realized !== 0 && (
@@ -116,7 +118,15 @@ export default function Investments() {
             </span>
           )}
         </div>
-        {isLoading ? (
+        {tab === "activity" ? (
+          <ActivityTab
+            holdings={data?.holdings ?? []}
+            onSelect={(instId) => {
+              const found = data?.holdings.find((h) => h.instrument.id === instId);
+              if (found) setSelected(found);
+            }}
+          />
+        ) : isLoading ? (
           <div className="space-y-2 p-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div>
         ) : holdings.length === 0 ? (
           <Empty icon={<TrendingUp className="h-6 w-6" />} title="No holdings yet">
@@ -246,6 +256,135 @@ function Kpi({ label, children, caption }: { label: string; children: React.Reac
       <div className="mt-2 text-2xl font-bold">{children}</div>
       <div className="mt-1 min-h-4 font-mono text-xs text-faint">{caption}</div>
     </Card>
+  );
+}
+
+function ActivityTab({ holdings, onSelect }: { holdings: Holding[]; onSelect: (instId: number) => void }) {
+  const { data: accounts = [] } = useAccounts();
+  const [period, setPeriod] = useState<Period>(() => ({ month: currentMonth() }));
+  const [accountFilter, setAccountFilter] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [q, setQ] = useState("");
+
+  const params = useMemo(() => {
+    const p: { account_id?: number; type?: string; month?: string; date_from?: string; date_to?: string } = {};
+    if (accountFilter !== "") p.account_id = Number(accountFilter);
+    if (typeFilter) p.type = typeFilter;
+    if ("month" in period) p.month = period.month;
+    else {
+      p.date_from = period.range.start;
+      p.date_to = period.range.end;
+    }
+    return p;
+  }, [accountFilter, typeFilter, period]);
+
+  const { data: txns = [], isLoading, error } = useInvestmentTxns(params);
+  const instMap = useMemo(() => new Map(holdings.map((h) => [h.instrument.id, h.instrument])), [holdings]);
+  const accName = useMemo(() => new Map(accounts.map((a) => [a.id, a.name])), [accounts]);
+
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    if (!needle) return txns;
+    return txns.filter((t) => {
+      const inst = instMap.get(t.instrument_id);
+      return (
+        inst?.name.toLowerCase().includes(needle) ||
+        inst?.symbol.toLowerCase().includes(needle) ||
+        t.note?.toLowerCase().includes(needle)
+      );
+    });
+  }, [txns, q, instMap]);
+
+  const bought = filtered.filter((t) => t.type === "buy").reduce((s, t) => s + t.amount, 0);
+  const proceeds = filtered.filter((t) => t.type === "sell" || t.type === "dividend").reduce((s, t) => s + t.amount, 0);
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
+        <div className="relative min-w-44 flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by holding or note" className="pl-9" />
+        </div>
+        <PeriodPicker
+          month={"month" in period ? period.month : currentMonth()}
+          range={"range" in period ? period.range : null}
+          onChange={setPeriod}
+        />
+        <Select value={accountFilter} onChange={(e) => setAccountFilter(e.target.value)} className="w-auto">
+          <option value="">All accounts</option>
+          {accounts.map((a) => (
+            <option key={a.id} value={a.id}>{a.name}</option>
+          ))}
+          <option value="0">Not tracked</option>
+        </Select>
+        <Select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="w-auto">
+          <option value="">All types</option>
+          <option value="buy">Buy</option>
+          <option value="vest">Vest</option>
+          <option value="sell">Sell</option>
+          <option value="dividend">Dividend</option>
+        </Select>
+      </div>
+      <div className="flex flex-wrap items-center gap-4 border-b border-line bg-bg/40 px-4 py-2 text-xs text-muted">
+        <span>Bought <Amount value={bought} className="font-mono text-zinc-100" /></span>
+        <span>Sold & dividends <Amount value={proceeds} className="font-mono text-zinc-100" /></span>
+        <span className="ml-auto text-faint">{filtered.length} entr{filtered.length === 1 ? "y" : "ies"}</span>
+      </div>
+      <ErrorNote error={error} />
+      {isLoading ? (
+        <div className="space-y-2 p-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-10" />)}</div>
+      ) : filtered.length === 0 ? (
+        <Empty icon={<TrendingUp className="h-6 w-6" />} title="No matching investment entries">
+          Try clearing the account or type filter.
+        </Empty>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-line text-left text-xs text-faint">
+                <th className="px-4 py-2.5 font-medium">Date</th>
+                <th className="py-2.5 font-medium">Holding</th>
+                <th className="py-2.5 font-medium">Type</th>
+                <th className="py-2.5 text-right font-medium">Units @ Price</th>
+                <th className="py-2.5 text-right font-medium">Amount</th>
+                <th className="px-4 py-2.5 text-right font-medium">Account</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((t) => {
+                const inst = instMap.get(t.instrument_id);
+                const usdPerShare = t.usd_price ?? extractUsdNote(t.note).usdPrice;
+                const totalUsd = t.units && usdPerShare ? Number(t.units) * Number(usdPerShare) : null;
+                return (
+                  <tr key={t.id} onClick={() => onSelect(t.instrument_id)} className="cursor-pointer border-b border-line/60 last:border-0 hover:bg-hover">
+                    <td className="px-4 py-2.5 text-xs text-muted whitespace-nowrap">{shortDate(t.date)} {t.date.slice(0, 4)}</td>
+                    <td className="py-2.5 pr-3">
+                      <div className="font-medium">{inst?.name ?? `#${t.instrument_id}`}</div>
+                      {t.note && <div className="text-xs text-faint">{t.note}</div>}
+                    </td>
+                    <td className="py-2.5">
+                      <span className={cn("rounded px-1.5 py-0.5 text-[11px] font-medium uppercase", t.type === "buy" ? "bg-teal-500/10 text-accent" : t.type === "vest" ? "bg-violet-500/10 text-violet-400" : t.type === "sell" ? "bg-amber-500/10 text-warn" : "bg-green-500/10 text-income")}>{t.type}</span>
+                    </td>
+                    <td className="maskable py-2.5 text-right font-mono text-xs text-muted whitespace-nowrap">
+                      {t.units ? (
+                        <>
+                          {dec(t.units, 4)} @ {dec(t.price, 2)}
+                          {totalUsd != null && (
+                            <span className="ml-1.5 text-faint">(${totalUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})</span>
+                          )}
+                        </>
+                      ) : "—"}
+                    </td>
+                    <td className="py-2.5 text-right"><Amount value={t.amount} exact={t.amount % 100 !== 0} /></td>
+                    <td className="px-4 py-2.5 text-right text-xs text-faint">{t.account_id ? (accName.get(t.account_id) ?? "Account") : "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }
 

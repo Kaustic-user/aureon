@@ -292,12 +292,14 @@ function FriendDialog({ friend, onClose }: { friend: Friend | "new" | null; onCl
   const invalidate = useInvalidateAll();
   const f = friend && friend !== "new" ? friend : null;
   const [name, setName] = useState("");
+  const [balMode, setBalMode] = useState<"opening" | "current">("opening");
   const [opening, setOpening] = useState("");
   const [theyOwe, setTheyOwe] = useState(true);
   const [key, setKey] = useState<unknown>(null);
   if (friend !== key) {
     setKey(friend);
     setName(f?.name ?? "");
+    setBalMode("opening");
     setOpening(f && f.opening_balance ? rupeesInput(Math.abs(f.opening_balance)) : "");
     setTheyOwe(f ? f.opening_balance >= 0 : true);
   }
@@ -312,13 +314,32 @@ function FriendDialog({ friend, onClose }: { friend: Friend | "new" | null; onCl
   const del = useMutation({ mutationFn: () => api.del(`/friends/${f!.id}`), onSuccess: done });
   const [localError, setLocalError] = useState<string | null>(null);
 
+  const netTxns = f ? f.balance - f.opening_balance : 0;
+  const rawPaise = opening.trim() === "" ? 0 : toPaise(opening);
+  const signedInput = rawPaise == null ? null : (theyOwe ? rawPaise : -rawPaise);
+  const previewOpening = signedInput == null ? null : (balMode === "current" ? signedInput - netTxns : signedInput);
+  const previewCurrent = previewOpening == null ? null : previewOpening + netTxns;
+
+  function switchBalMode(next: "opening" | "current") {
+    if (next === balMode || previewOpening == null || previewCurrent == null) {
+      setBalMode(next);
+      return;
+    }
+    const target = next === "current" ? previewCurrent : previewOpening;
+    setBalMode(next);
+    setOpening(target ? rupeesInput(Math.abs(target)) : "");
+    setTheyOwe(target >= 0);
+  }
+
   function submit(e: FormEvent) {
     e.preventDefault();
-    const p = opening.trim() === "" ? 0 : toPaise(opening);
-    if (p == null) return setLocalError("Enter the starting balance in rupees, or leave it empty.");
+    if (rawPaise == null || previewOpening == null) return setLocalError("Enter the balance in rupees, or leave it empty.");
     setLocalError(null);
-    save.mutate({ name: name.trim(), opening_balance: theyOwe ? p : -p, archived: f?.archived ?? false });
+    save.mutate({ name: name.trim(), opening_balance: previewOpening, archived: f?.archived ?? false });
   }
+
+  const fmtFriendBal = (v: number) =>
+    v === 0 ? "₹0 (settled)" : `${v > 0 ? "they owe you" : "you owe"} ${money(Math.abs(v), { exact: true })}`;
 
   return (
     <Dialog
@@ -350,8 +371,18 @@ function FriendDialog({ friend, onClose }: { friend: Friend | "new" | null; onCl
         <Field label="Name">
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Asha" maxLength={60} autoFocus />
         </Field>
+        {f && (
+          <Segmented
+            value={balMode}
+            onChange={switchBalMode}
+            options={[
+              { value: "opening", label: "Starting balance" },
+              { value: "current", label: "Current balance" },
+            ]}
+          />
+        )}
         <div className="space-y-1.5">
-          <span className="text-xs font-medium text-muted">Starting balance</span>
+          <span className="text-xs font-medium text-muted">{f && balMode === "current" ? "Current balance" : "Starting balance"}</span>
           <Segmented
             className="flex w-full [&>button]:flex-1"
             value={theyOwe ? "they" : "me"}
@@ -362,7 +393,22 @@ function FriendDialog({ friend, onClose }: { friend: Friend | "new" | null; onCl
             ]}
           />
         </div>
-        <Field label="Amount (₹)" hint="What was already owed before you started tracking here, e.g. your Splitwise balance. Leave empty if settled.">
+        <Field
+          label="Amount (₹)"
+          hint={
+            f ? (
+              balMode === "current"
+                ? (previewOpening != null
+                    ? <>Starting balance will be set to <span className="font-mono text-muted">{fmtFriendBal(previewOpening)}</span> (keeping recorded splits).</>
+                    : "Enter what is owed right now to back-calculate the starting balance.")
+                : (previewCurrent != null
+                    ? <>Current balance will be <span className="font-mono text-muted">{fmtFriendBal(previewCurrent)}</span>.</>
+                    : "What was already owed before you started tracking here.")
+            ) : (
+              "What was already owed before you started tracking here, e.g. your Splitwise balance. Leave empty if settled."
+            )
+          }
+        >
           <Input value={opening} onChange={(e) => setOpening(e.target.value)} inputMode="decimal" placeholder="0" className="font-mono tabular-nums" />
         </Field>
         <ErrorNote error={localError ?? save.error ?? del.error} />

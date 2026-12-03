@@ -19,6 +19,7 @@ from ..schemas import (
     InstrumentOut,
     InvTxnIn,
     InvTxnOut,
+    Month,
     PortfolioOut,
     PriceIn,
     RefreshResult,
@@ -126,6 +127,30 @@ def _validate_inv(session: Session, body: InvTxnIn) -> None:
         raise HTTPException(422, "A dividend has no units")
     if body.type == "vest" and body.account_id is not None:
         raise HTTPException(422, "A vest is not paid from an account; leave the account empty")
+
+
+@router.get("/txns", response_model=list[InvTxnOut])
+def list_all_inv_txns(
+    account_id: int | None = None,
+    type: str | None = None,
+    month: Month | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    session: Session = DB,
+):
+    """All investment transactions across holdings, filtered by account (0 = untracked), type, and/or timeframe."""
+    q = select(InvestmentTxn).order_by(InvestmentTxn.date.desc(), InvestmentTxn.id.desc())
+    if account_id is not None:
+        q = q.where(InvestmentTxn.account_id.is_(None) if account_id == 0 else InvestmentTxn.account_id == account_id)
+    if type:
+        q = q.where(InvestmentTxn.type == type)
+    if month and not (date_from or date_to):
+        date_from, date_to = finance.month_bounds(month)
+    if date_from:
+        q = q.where(InvestmentTxn.date >= date_from)
+    if date_to:
+        q = q.where(InvestmentTxn.date <= date_to)
+    return session.scalars(q).all()
 
 
 @router.get("/instruments/{inst_id}/txns", response_model=list[InvTxnOut])
