@@ -14,6 +14,7 @@ export type TxnDraft = Partial<TxnIn> & { id?: number };
 
 type Direction = "out" | "in";
 
+const LAST_ACCOUNT_KEY = "aureon.lastAccountId";
 const Hint = ({ children }: { children: ReactNode }) => <p className="text-xs leading-relaxed text-faint">{children}</p>;
 
 export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnDraft | null; onClose: () => void }) {
@@ -58,10 +59,15 @@ export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnD
     const d = draft ?? {};
     const k = d.kind ?? "expense";
     const fr = d.friend_id ?? null;
+    const savedAcc = localStorage.getItem(LAST_ACCOUNT_KEY);
+    const defaultAccId =
+      savedAcc && liveAccounts.some((a) => String(a.id) === savedAcc)
+        ? savedAcc
+        : String(liveAccounts[0]?.id ?? "");
     setKind(k);
     setAmount(d.amount ? rupeesInput(d.amount) : "");
     setDate(d.date ?? todayISO());
-    setAccountId(String(d.account_id ?? (fr != null ? d.to_account_id : null) ?? liveAccounts[0]?.id ?? ""));
+    setAccountId(String(d.account_id ?? (fr != null ? d.to_account_id : null) ?? defaultAccId));
     setToAccountId(fr == null && d.to_account_id ? String(d.to_account_id) : "");
     setCategoryId(d.category_id ? String(d.category_id) : "");
     setMerchant(d.merchant ?? "");
@@ -88,7 +94,10 @@ export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnD
 
   // Default account once accounts load
   useEffect(() => {
-    if (open && !accountId && liveAccounts[0]) setAccountId(String(liveAccounts[0].id));
+    if (!open || accountId || !liveAccounts[0]) return;
+    const savedAcc = localStorage.getItem(LAST_ACCOUNT_KEY);
+    const fallback = savedAcc && liveAccounts.some((a) => String(a.id) === savedAcc) ? savedAcc : String(liveAccounts[0].id);
+    setAccountId(fallback);
   }, [open, accountId, liveAccounts]);
 
   function changeKind(k: TxnKind) {
@@ -148,6 +157,7 @@ export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnD
       merchant: merchant.trim() || null,
       note: note.trim() || null,
     };
+    if (account_id != null) localStorage.setItem(LAST_ACCOUNT_KEY, String(account_id));
     save.mutate({ id: draft?.id, body }, { onSuccess: onClose });
   }
 
