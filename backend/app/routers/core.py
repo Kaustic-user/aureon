@@ -179,6 +179,29 @@ def delete_friend(friend_id: int, session: Session = DB):
 # ---------------------------------------------------------------- categories
 
 
+@router.get("/categories/suggest")
+def suggest_category(
+    q: str = Query(min_length=2, max_length=120),
+    kind: str = Query(default="expense"),
+    session: Session = DB,
+):
+    """Suggest the most-used category from past transactions matching `q` in merchant or note."""
+    needle = f"%{q.strip()}%"
+    kinds = ("expense", "refund") if kind in ("expense", "refund") else (kind,)
+    row = session.execute(
+        select(Transaction.category_id, func.count().label("n"))
+        .where(
+            Transaction.category_id.is_not(None),
+            Transaction.kind.in_(kinds),
+            or_(Transaction.merchant.ilike(needle), Transaction.note.ilike(needle)),
+        )
+        .group_by(Transaction.category_id)
+        .order_by(func.count().desc())
+        .limit(1)
+    ).first()
+    return {"category_id": row[0] if row else None}
+
+
 @router.get("/categories", response_model=list[CategoryOut])
 def list_categories(session: Session = DB):
     return session.scalars(select(Category).order_by(Category.kind, Category.name)).all()

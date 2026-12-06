@@ -1,6 +1,8 @@
 import { AlertTriangle, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import type { Txn, TxnIn, TxnKind } from "../lib/api";
+import { api } from "../lib/api";
+import { suggestCategoryFromKeywords } from "../lib/categorySuggest";
 import { money, rupeesInput, todayISO, toPaise } from "../lib/format";
 import { useAccounts, useCategories, useDeleteTxn, useFriends, useSaveTxn } from "../lib/queries";
 import { buildSplits, splitStateFrom, type SplitMode } from "../lib/split";
@@ -40,6 +42,7 @@ export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnD
   const [accountId, setAccountId] = useState<string>("");
   const [toAccountId, setToAccountId] = useState<string>("");
   const [categoryId, setCategoryId] = useState<string>("");
+  const [categoryTouched, setCategoryTouched] = useState(false);
   const [merchant, setMerchant] = useState("");
   const [note, setNote] = useState("");
   // Friend side: "paid by a friend" (expense), "friend let it go" (income), "with a friend" (transfer).
@@ -70,6 +73,7 @@ export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnD
     setAccountId(String(d.account_id ?? (fr != null ? d.to_account_id : null) ?? defaultAccId));
     setToAccountId(fr == null && d.to_account_id ? String(d.to_account_id) : "");
     setCategoryId(d.category_id ? String(d.category_id) : "");
+    setCategoryTouched(Boolean(d.id || d.category_id));
     setMerchant(d.merchant ?? "");
     setNote(d.note ?? "");
     setWithFriend(fr != null);
@@ -104,9 +108,43 @@ export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnD
     setKind(k);
     const c = cats.find((x) => String(x.id) === categoryId);
     const expectedCatKind = k === "refund" ? "expense" : k;
-    if (k === "transfer" || (c && c.kind !== expectedCatKind)) setCategoryId("");
+    if (k === "transfer" || (c && c.kind !== expectedCatKind)) {
+      setCategoryId("");
+      setCategoryTouched(false);
+    }
     if (k === "income" || k === "refund") setWithFriend(false); // "friend let it go" is reached from the Friends page
   }
+
+  // Hybrid auto-detect: check past transactions first, then fall back to keyword rules.
+  useEffect(() => {
+    if (!open || categoryTouched || kind === "transfer") return;
+    const text = merchant.trim() || note.trim();
+    if (text.length < 2) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      const catKind = kind === "refund" ? "expense" : kind;
+      api
+        .get<{ category_id: number | null }>("/categories/suggest", { q: text, kind })
+        .then((res) => {
+          if (cancelled) return;
+          if (res.category_id != null) {
+            setCategoryId(String(res.category_id));
+            return;
+          }
+          const kw = suggestCategoryFromKeywords(text, cats, catKind);
+          if (kw) setCategoryId(kw);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          const kw = suggestCategoryFromKeywords(text, cats, catKind);
+          if (kw) setCategoryId(kw);
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [open, categoryTouched, kind, merchant, note, cats]);
 
   const total = toPaise(amount) ?? 0;
   const splitting = kind === "expense" && !withFriend && splitOn;
@@ -336,7 +374,16 @@ export function TxnDialog({ open, draft, onClose }: { open: boolean; draft: TxnD
                 <Field label={kind === "refund" ? "Credited to" : "Account"}>{accountSelect}</Field>
               )}
               <Field label="Category">
-                <CategorySelect value={categoryId} onChange={setCategoryId} cats={cats} kind={kind === "refund" ? "expense" : kind} placeholder="Uncategorised" />
+                <CategorySelect
+                  value={categoryId}
+                  onChange={(id) => {
+                    setCategoryId(id);
+                    setCategoryTouched(true);
+                  }}
+                  cats={cats}
+                  kind={kind === "refund" ? "expense" : kind}
+                  placeholder="Uncategorised"
+                />
               </Field>
             </div>
             {incomeToDebtWarning && (
