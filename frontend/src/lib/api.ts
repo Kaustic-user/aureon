@@ -12,6 +12,7 @@ export interface Account {
   opening_balance: number;
   archived: boolean;
   balance: number;
+  month_spend?: number | null;
 }
 
 export interface Category {

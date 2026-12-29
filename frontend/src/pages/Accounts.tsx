@@ -148,9 +148,16 @@ function AccountCard({ a, onEdit, onArchive, onPayBill }: { a: Account; onEdit: 
       </div>
       <Amount value={a.balance} className={cn("mt-4 block text-2xl font-bold", a.balance < 0 && "text-expense")} />
       <div className="mt-1 flex items-center justify-between gap-2 text-xs text-faint">
-        <span>
-          Opening <span className="maskable font-mono">{money(a.opening_balance)}</span>
-        </span>
+        <div className="space-y-0.5">
+          <div>
+            Opening <span className="maskable font-mono">{money(a.opening_balance)}</span>
+          </div>
+          {a.type === "credit_card" && a.month_spend != null && (
+            <div>
+              This month&apos;s spend <span className="maskable font-mono text-muted">{money(a.month_spend)}</span>
+            </div>
+          )}
+        </div>
         {onPayBill && (
           <Button size="sm" variant="secondary" className="h-7 px-2.5 text-xs" onClick={onPayBill}>
             Pay bill

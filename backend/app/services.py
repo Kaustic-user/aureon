@@ -145,6 +145,24 @@ def account_balances(session: Session, as_of: date | None = None) -> dict[int, i
     return bal
 
 
+def credit_card_month_spend(session: Session, today: date | None = None) -> dict[int, int]:
+    """Gross card spend this month (full swiped amount, irrespective of splits, net of refunds)."""
+    today = today or date.today()
+    start, end = finance.month_bounds(finance.month_key(today))
+    signed = case((Transaction.kind == "refund", -Transaction.amount), else_=Transaction.amount)
+    q = (
+        select(Transaction.account_id, func.sum(signed))
+        .where(
+            Transaction.account_id.is_not(None),
+            Transaction.kind.in_(("expense", "refund")),
+            Transaction.date >= start,
+            Transaction.date <= end,
+        )
+        .group_by(Transaction.account_id)
+    )
+    return {account_id: total or 0 for account_id, total in session.execute(q)}
+
+
 # ---------------------------------------------------------------- friends
 
 
@@ -184,6 +202,24 @@ def friend_balances(session: Session, as_of: date | None = None) -> dict[int, in
     for fid, kind, account_id, amount in session.execute(q):
         bal[fid] = bal.get(fid, 0) + friend_effect(kind, account_id, amount)
     return bal
+
+
+def credit_card_month_spend(session: Session, today: date | None = None) -> dict[int, int]:
+    """Gross card spend this month (full swiped amount, irrespective of splits, net of refunds)."""
+    today = today or date.today()
+    start, end = finance.month_bounds(finance.month_key(today))
+    signed = case((Transaction.kind == "refund", -Transaction.amount), else_=Transaction.amount)
+    q = (
+        select(Transaction.account_id, func.sum(signed))
+        .where(
+            Transaction.account_id.is_not(None),
+            Transaction.kind.in_(("expense", "refund")),
+            Transaction.date >= start,
+            Transaction.date <= end,
+        )
+        .group_by(Transaction.account_id)
+    )
+    return {account_id: total or 0 for account_id, total in session.execute(q)}
 
 
 def friend_last_activity(session: Session) -> dict[int, date]:

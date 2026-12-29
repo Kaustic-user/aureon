@@ -43,7 +43,7 @@ const NAV: { group: string; items: { to: string; label: string; icon: ReactNode 
 function Logo() {
   return (
     <div className="flex items-center gap-2.5 px-2">
-      <div className="grid h-7 w-7 place-items-center rounded-md bg-gradient-to-br from-accent to-sky-500 text-sm font-bold text-[var(--color-on-accent)] shadow-sm">A</div>
+      <img src="/aureon-logo-white-transparent.png" alt="Aureon" className="h-7 w-7 rounded-md object-contain" />
       <span className="text-[15px] font-semibold tracking-tight">Aureon</span>
     </div>
   );

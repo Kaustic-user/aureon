@@ -59,8 +59,17 @@ def _check_month(month: str) -> str:
 @router.get("/accounts", response_model=list[AccountOut])
 def list_accounts(session: Session = DB):
     balances = services.account_balances(session)
+    card_spend = services.credit_card_month_spend(session)
     accounts = session.scalars(select(Account).order_by(Account.archived, Account.name)).all()
-    return [AccountOut.model_validate(a).model_copy(update={"balance": balances.get(a.id, 0)}) for a in accounts]
+    return [
+        AccountOut.model_validate(a).model_copy(
+            update={
+                "balance": balances.get(a.id, 0),
+                "month_spend": card_spend.get(a.id, 0) if a.type == "credit_card" else None,
+            }
+        )
+        for a in accounts
+    ]
 
 
 @router.post("/accounts", response_model=AccountOut, status_code=201)

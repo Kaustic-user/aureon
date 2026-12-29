@@ -44,6 +44,7 @@ class AccountOut(ORM):
     opening_balance: int
     archived: bool
     balance: int = 0
+    month_spend: int | None = None
 
 
 # -------------------------------------------------------------- categories
